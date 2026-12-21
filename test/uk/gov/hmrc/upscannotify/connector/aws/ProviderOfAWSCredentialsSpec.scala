@@ -16,10 +16,8 @@
 
 package uk.gov.hmrc.upscannotify.connector.aws
 
-import org.mockito.Mockito.{verify, when}
-import software.amazon.awssdk.auth.credentials.{AwsCredentials, AwsCredentialsProvider, AwsSessionCredentials, ContainerCredentialsProvider, StaticCredentialsProvider}
-import software.amazon.awssdk.services.sts.StsClient
-import software.amazon.awssdk.services.sts.model.GetCallerIdentityResponse
+import org.mockito.Mockito.{never, verify, when}
+import software.amazon.awssdk.auth.credentials.{AwsSessionCredentials, ContainerCredentialsProvider, StaticCredentialsProvider}
 import uk.gov.hmrc.upscannotify.config.ServiceConfiguration
 import uk.gov.hmrc.upscannotify.test.UnitSpec
 
@@ -35,9 +33,9 @@ class ProviderOfAWSCredentialsSpec extends UnitSpec:
       when(configuration.sessionToken)
         .thenReturn(Some("SESSION_TOKEN"))
 
-      val credentialsProvider = ProviderOfAwsCredentials(configuration, mock[StsClient]).get()
+      val credentialsProvider = ProviderOfAwsCredentials(configuration).get()
       credentialsProvider shouldBe a[StaticCredentialsProvider]
-//                                                                                                .resolveCredentials()
+
       val credentials = credentialsProvider.resolveCredentials()
       credentials.accessKeyId                                         shouldBe "KEY_ID"
       credentials.secretAccessKey                                     shouldBe "ACCESS_KEY"
@@ -47,18 +45,12 @@ class ProviderOfAWSCredentialsSpec extends UnitSpec:
 
     "use ContainerCredentialsProvider if no session token provided" in:
       val configuration = mock[ServiceConfiguration]
-      val stsClient = mock[StsClient]
       when(configuration.accessKeyId)
         .thenReturn("ACCESS-KEY-SHOULD-NOT-BE-USED")
       when(configuration.sessionToken)
         .thenReturn(None)
-      when(stsClient.getCallerIdentity()).thenReturn(
-        GetCallerIdentityResponse.builder()
-                                 .arn("arn:aws:sts::123456789012:assumed-role/test-role/test-session")
-                                 .build()
-        )
-      val provider = ProviderOfAwsCredentials(configuration, stsClient).get()
+      val provider = ProviderOfAwsCredentials(configuration).get()
       provider shouldBe a[ContainerCredentialsProvider]
 
-      verify(stsClient).getCallerIdentity()
+      verify(configuration, never()).accessKeyId
 

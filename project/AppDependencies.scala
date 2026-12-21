@@ -11,7 +11,6 @@ object AppDependencies {
     "software.amazon.awssdk" %  "sqs"                       % awsSdkVersion,
     "software.amazon.awssdk" %  "s3"                        % awsSdkVersion,
     "software.amazon.awssdk" %  "secretsmanager"            % awsSdkVersion,
-    "software.amazon.awssdk" %  "sts"                       % awsSdkVersion,
     "jakarta.mail"           %  "jakarta.mail-api"          % "2.1.5",
     "org.eclipse.angus"      %  "jakarta.mail"              % "2.0.5"
   )
