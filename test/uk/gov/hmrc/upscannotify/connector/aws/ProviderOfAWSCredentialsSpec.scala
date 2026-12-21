@@ -16,15 +16,12 @@
 
 package uk.gov.hmrc.upscannotify.connector.aws
 
-import software.amazon.awssdk.auth.credentials.{AwsCredentials, AwsSessionCredentials}
-import software.amazon.awssdk.services.secretsmanager.model.{GetSecretValueRequest, GetSecretValueResponse}
-import software.amazon.awssdk.services.secretsmanager.SecretsManagerClient
-
-import org.mockito.ArgumentMatchers.any
-import org.mockito.Mockito.when
+import org.mockito.Mockito.{verify, when}
+import software.amazon.awssdk.auth.credentials.{AwsCredentials, AwsCredentialsProvider, AwsSessionCredentials, ContainerCredentialsProvider, StaticCredentialsProvider}
+import software.amazon.awssdk.services.sts.StsClient
+import software.amazon.awssdk.services.sts.model.GetCallerIdentityResponse
 import uk.gov.hmrc.upscannotify.config.ServiceConfiguration
 import uk.gov.hmrc.upscannotify.test.UnitSpec
-import play.api.libs.json.Json
 
 class ProviderOfAWSCredentialsSpec extends UnitSpec:
 
@@ -38,33 +35,30 @@ class ProviderOfAWSCredentialsSpec extends UnitSpec:
       when(configuration.sessionToken)
         .thenReturn(Some("SESSION_TOKEN"))
 
-      val credentials: AwsCredentials = ProviderOfAwsCredentials(configuration, mock[SecretsManagerClient]).get().resolveCredentials()
-
+      val credentialsProvider = ProviderOfAwsCredentials(configuration, mock[StsClient]).get()
+      credentialsProvider shouldBe a[StaticCredentialsProvider]
+//                                                                                                .resolveCredentials()
+      val credentials = credentialsProvider.resolveCredentials()
       credentials.accessKeyId                                         shouldBe "KEY_ID"
       credentials.secretAccessKey                                     shouldBe "ACCESS_KEY"
       credentials                                                     shouldBe a[AwsSessionCredentials]
       credentials.asInstanceOf[AwsSessionCredentials].sessionToken shouldBe "SESSION_TOKEN"
 
-    "create BasicAWSCredentials from Secrets Manager when no session token provided" in:
-      val configuration  = mock[ServiceConfiguration]
-      val secretsClient  = mock[SecretsManagerClient]
-      
+
+    "use ContainerCredentialsProvider if no session token provided" in:
+      val configuration = mock[ServiceConfiguration]
+      val stsClient = mock[StsClient]
+      when(configuration.accessKeyId)
+        .thenReturn("ACCESS-KEY-SHOULD-NOT-BE-USED")
       when(configuration.sessionToken)
         .thenReturn(None)
-      when(configuration.secretArn)
-        .thenReturn("test-secret-arn")
+      when(stsClient.getCallerIdentity()).thenReturn(
+        GetCallerIdentityResponse.builder()
+                                 .arn("arn:aws:sts::123456789012:assumed-role/test-role/test-session")
+                                 .build()
+        )
+      val provider = ProviderOfAwsCredentials(configuration, stsClient).get()
+      provider shouldBe a[ContainerCredentialsProvider]
 
-      val secretJson = Json.obj(
-        "accessKeyId"     -> "SECRET_KEY_ID", 
-        "secretAccessKey" -> "SECRET_ACCESS_KEY"
-      ).toString()
+      verify(stsClient).getCallerIdentity()
 
-      when(secretsClient.getSecretValue(any[GetSecretValueRequest]))
-        .thenReturn(GetSecretValueResponse.builder().secretString(secretJson).build())
-
-
-      val credentials: AwsCredentials = ProviderOfAwsCredentials(configuration, secretsClient).get().resolveCredentials()
-
-      credentials.accessKeyId     shouldBe "SECRET_KEY_ID"
-      credentials.secretAccessKey shouldBe "SECRET_ACCESS_KEY"
-      credentials                 shouldNot be(a[AwsSessionCredentials])

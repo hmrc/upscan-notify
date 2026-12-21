@@ -18,16 +18,15 @@ package uk.gov.hmrc.upscannotify.connector.aws
 
 import org.apache.pekko.actor.ActorSystem
 import play.api.inject.{Binding, Module}
-import play.api.Logger
-import play.api.{Configuration, Environment}
 import play.api.libs.functional.syntax.toFunctionalBuilderOps
 import play.api.libs.json.*
-import software.amazon.awssdk.auth.credentials.{AwsBasicCredentials, AwsCredentialsProvider, AwsSessionCredentials, ContainerCredentialsProvider, StaticCredentialsProvider}
+import play.api.{Configuration, Environment, Logger}
+import software.amazon.awssdk.auth.credentials.{AwsCredentialsProvider, AwsSessionCredentials, ContainerCredentialsProvider, StaticCredentialsProvider}
 import software.amazon.awssdk.regions.Region
-import software.amazon.awssdk.services.secretsmanager.SecretsManagerClient
-import software.amazon.awssdk.services.secretsmanager.model.GetSecretValueRequest
-import software.amazon.awssdk.services.sqs.SqsAsyncClient
 import software.amazon.awssdk.services.s3.S3AsyncClient
+import software.amazon.awssdk.services.secretsmanager.SecretsManagerClient
+import software.amazon.awssdk.services.sqs.SqsAsyncClient
+import software.amazon.awssdk.services.sts.StsClient
 import uk.gov.hmrc.upscannotify.config.ServiceConfiguration
 import uk.gov.hmrc.upscannotify.service.{DownloadUrlGenerator, FileNotificationDetailsRetriever, MessageParser}
 
@@ -37,6 +36,7 @@ class AWSClientModule extends Module:
   override def bindings(environment: Environment, configuration: Configuration): Seq[Binding[_]] =
     Seq(
       bind[SecretsManagerClient            ].toProvider[SecretsManagerClientProvider],
+      bind[StsClient                       ].toProvider[StsClientProvider],
       bind[AwsCredentialsProvider          ].toProvider[ProviderOfAwsCredentials],
       bind[SqsAsyncClient                  ].toProvider[SqsClientProvider],
       bind[S3AsyncClient                   ].toProvider[S3ClientProvider],
@@ -47,28 +47,20 @@ class AWSClientModule extends Module:
 
 class ProviderOfAwsCredentials @Inject()(
   configuration       : ServiceConfiguration,
-  secretsManagerClient: SecretsManagerClient
+  stsClient           : StsClient
 ) extends Provider[AwsCredentialsProvider]:
   private val logger: Logger = Logger(getClass)
   override def get(): AwsCredentialsProvider =
-    StaticCredentialsProvider.create:
-      configuration.sessionToken match
-        case Some(sessionToken) =>
-          AwsSessionCredentials.create(configuration.accessKeyId, configuration.secretAccessKey, sessionToken)
-        case None =>
-          try
-            val request = GetSecretValueRequest.builder()
-              .secretId(configuration.secretArn)
-              .build()
-
-            val secretResponse = secretsManagerClient.getSecretValue(request)
-            val creds = Json.parse(secretResponse.secretString()).as[RetrievedCredentials](RetrievedCredentials.reads)
-
-            AwsBasicCredentials.create(creds.accessKeyId, creds.secretAccessKey)
-          catch
-            case e: Exception =>
-              logger.error(s"Failed to retrieve AWS credentials from Secrets Manager: ${e.getMessage}", e)
-              throw e
+    configuration.sessionToken match
+      case Some(sessionToken) =>
+        logger.info("Using session token for AWS credentials for local use")
+        StaticCredentialsProvider.create(AwsSessionCredentials.create(configuration.accessKeyId, configuration.secretAccessKey, sessionToken))
+      case None =>
+        logger.info("Using ContainerCredentialsProvider to get AWS permissions")
+        val provider = ContainerCredentialsProvider.builder().build()
+        val identity = stsClient.getCallerIdentity()
+        logger.info("Using ContainerCredentialsProvider to assume permissions from IAM Profile: " + identity.arn())
+        provider
 
 class SqsClientProvider @Inject()(
   configuration      : ServiceConfiguration,
@@ -107,6 +99,18 @@ class SecretsManagerClientProvider @Inject()(
     val client =
       SecretsManagerClient.builder()
         .credentialsProvider(containerCredentials)
+        .region(Region.of(configuration.awsRegion))
+        .build()
+    actorSystem.registerOnTermination(client.close())
+    client
+
+class StsClientProvider @Inject()(
+  configuration      : ServiceConfiguration,
+  actorSystem        : ActorSystem
+) extends Provider[StsClient]:
+  override def get(): StsClient =
+    val client =
+      StsClient.builder()
         .region(Region.of(configuration.awsRegion))
         .build()
     actorSystem.registerOnTermination(client.close())
