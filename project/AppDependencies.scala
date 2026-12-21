@@ -2,7 +2,7 @@ import sbt.*
 
 object AppDependencies {
 
-  private val bootstrapVersion = "10.7.0"
+  private val bootstrapVersion = "10.10.0"
   private val awsSdkVersion = "2.61.4"
 
   val compile = Seq(
