@@ -21,10 +21,11 @@ import play.api.inject.{Binding, Module}
 import play.api.libs.functional.syntax.toFunctionalBuilderOps
 import play.api.libs.json.*
 import play.api.{Configuration, Environment, Logger}
-import software.amazon.awssdk.auth.credentials.{AwsCredentialsProvider, AwsSessionCredentials, ContainerCredentialsProvider, StaticCredentialsProvider}
+import software.amazon.awssdk.auth.credentials.{AwsBasicCredentials, AwsCredentialsProvider, AwsSessionCredentials, ContainerCredentialsProvider, StaticCredentialsProvider}
 import software.amazon.awssdk.regions.Region
 import software.amazon.awssdk.services.s3.S3AsyncClient
 import software.amazon.awssdk.services.secretsmanager.SecretsManagerClient
+import software.amazon.awssdk.services.secretsmanager.model.GetSecretValueRequest
 import software.amazon.awssdk.services.sqs.SqsAsyncClient
 import uk.gov.hmrc.upscannotify.config.ServiceConfiguration
 import uk.gov.hmrc.upscannotify.service.{DownloadUrlGenerator, FileNotificationDetailsRetriever, MessageParser}
@@ -44,7 +45,8 @@ class AWSClientModule extends Module:
     )
 
 class ProviderOfAwsCredentials @Inject()(
-  configuration       : ServiceConfiguration
+  configuration         : ServiceConfiguration,
+  secretsManagerProvider: Provider[SecretsManagerClient]
 ) extends Provider[AwsCredentialsProvider]:
   private val logger: Logger = Logger(getClass)
   override def get(): AwsCredentialsProvider =
@@ -52,9 +54,15 @@ class ProviderOfAwsCredentials @Inject()(
       case Some(sessionToken) =>
         logger.info("Using session token for AWS credentials for local use")
         StaticCredentialsProvider.create(AwsSessionCredentials.create(configuration.accessKeyId, configuration.secretAccessKey, sessionToken))
-      case None =>
+      case None if configuration.useTaskPolicy =>
         logger.info("Using ContainerCredentialsProvider to get AWS permissions")
         ContainerCredentialsProvider.builder().build()
+      case None =>
+        logger.info("Using AWS credentials from Secrets Manager")
+        val request = GetSecretValueRequest.builder().secretId(configuration.secretArn).build()
+        val response = secretsManagerProvider.get().getSecretValue(request)
+        val credentials = Json.parse(response.secretString()).as[RetrievedCredentials](RetrievedCredentials.reads)
+        StaticCredentialsProvider.create(AwsBasicCredentials.create(credentials.accessKeyId, credentials.secretAccessKey))
 
 class SqsClientProvider @Inject()(
   configuration      : ServiceConfiguration,

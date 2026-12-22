@@ -48,6 +48,20 @@ export AWS_DEFAULT_PROFILE=name_of_proper_profile_in_dot_aws_credentials_file
 ```
 These commands will give you an access to SBT shell where you can run the service using 'run' or 'start' commands.
 
+The `aws-profile` script exports the profile's credentials. When it exports an
+`AWS_SESSION_TOKEN`, the service uses those session credentials in preference
+to the deployment credential modes of either from AWS secret manager or via
+a task policy from the container. Profiles without a session token environment
+var set do not select the local session-credential path.
+
+### AWS credentials in deployed environments
+
+By default, or when `aws.useTaskPolicy` is `false`, the service reads
+the AWS access key and secret from Secrets Manager using the environment's
+`aws.secretArn`. Set `aws.useTaskPolicy` to `true` to use the AWS
+container credentials provider to fetch an IAM permissions profile in 
+the deployed environment instead.
+
 ### Integrating with Upscan
 
 When integrating with Upscan, your service **must return a 2xx HTTP response** to the callback URL once a callback request is received.  
